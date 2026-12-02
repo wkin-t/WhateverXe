@@ -193,6 +193,8 @@ int main() {
  assert(xe.adlpDisplaySelected && xe.adlpRenderRequested && xe.display13FramebufferRequested && xe.tglAcceleratorRequested && xe.adlnRequested && xe.tglRequested);
  assert(xe.xeProfile.family==XELP::Family::AlderLakeP && xe.xeProfile.gt==XELP::GT::ADLPMobile);
  xe=boot({},0x46A68086);assert(xe.tglRequested && xe.adlnRequested);
+ xe=boot({},0x46808086);assert(xe.adlsDisplaySelected && !xe.rplsAllowYCbCr);
+ xe=boot({"-wex-rpls-allow-ycbcr"},0x46808086);assert(xe.adlsDisplaySelected && xe.rplsAllowYCbCr);
  for(uint32_t pci:{0x4C8A8086U,0x46808086U}) {
   xe=boot({},pci);assert(!xe.adlnNativeRequested && !xe.display13FramebufferRequested && !adlnNativeRCSProfileRequested);
  }
