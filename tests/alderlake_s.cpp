@@ -79,7 +79,7 @@ int main() {
             assert(w.matches(c) && w.bound(platform,c));
             const bool isDP=dp&(1U<<d);
             assert(w.hasDP(d)==isDP && w.boundDP(platform,c)==isDP);
-            assert(w.hotplugMode(true,c,platform,0x100,0x100,4)==(isDP?1:4));
+            assert(w.hotplugMode(true,c,platform,0x100,0x100,4)==1);
             assert(w.hotplugMode(false,c,platform,0x100,0x100,4)==4);
             assert(w.hotplugMode(true,c,platform,0x101,0x100,4)==4);
             assert(w.hotplugMode(true,c,platform,0,0,4)==4);
@@ -110,7 +110,10 @@ int main() {
     assert(!w.selected() && w.excluded==24); // both ambiguous owners excluded
     fw={};fw.status=XELP::VBT::Status::Valid;fw.present=0x60;
     fw.port[5]={0x60D6,9,0,0x30,0xC0,0};fw.port[6]={0x60D2,4,5};
-    w=Wiring::fromFirmware(fw);assert(w.valid && !w.selected() && w.excluded==0x60);
+    w=Wiring::fromFirmware(fw);assert(w.valid && w.dp==0x20 && !w.hdmi && w.excluded==0x40);
+    // HDMI on PHY D is not qualified; only fixed DP uses that clock path.
+    fw={};fw.status=XELP::VBT::Status::Valid;fw.present=0x20;fw.port[5]={0x60D2,3,5};
+    w=Wiring::fromFirmware(fw);assert(w.valid && !w.selected() && w.excluded==0x20);
     // Physical TC1 still uses Combo B's clock selector, not DKL PLL1.
     Port hdmi;assert(Port::resolve(3,hdmi));
     assert(hdmi.clock==0x164280 && hdmi.clockShift==2 && hdmi.clockOff==0x800);

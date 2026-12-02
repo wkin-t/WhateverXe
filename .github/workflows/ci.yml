@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, adl-s-ddi5]
     tags: ['*']
   pull_request:
   workflow_dispatch:

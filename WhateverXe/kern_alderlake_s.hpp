@@ -20,8 +20,25 @@ struct GT : XELP::SmallGTResources {
     }
 };
 static_assert(sizeof(GT)==6*sizeof(uint32_t),"Preserve GT resource layout");
-// The donor has three Combo clock slots. D/E need a separate clock allocator.
-constexpr uint32_t ComboBackendMask=XELP::ADLSComboBackend::mask(XELP::Donor::C004FC1A); // physical A/TC1/TC2, PHY A/B/C
+// The donor has three native Combo clock slots (0x19 = DDI 0/3/4); DDI 5 (PHY D)
+// shares one of those three slots through the clock adapter while official
+// Compat 0.8.1 keeps its 0x19 ProbeConfig ABI. PHY E (DDI 6) stays excluded.
+constexpr uint32_t ComboHDMIMask=XELP::ADLSComboBackend::mask(XELP::Donor::C004FC1A); // physical A/TC1/TC2, PHY A/B/C
+constexpr uint32_t ComboBackendMask=ComboHDMIMask|(1U<<5); // physical A/TC1/TC2/TC3, PHY A/B/C/D (DDI 5 DP only)
+inline constexpr bool clockSlot(XELP::Donor donor,uint32_t port,uint32_t &slot) {
+    if(XELP::ADLSComboBackend::clockSlot(donor,port,slot))return true;
+    if(donor==XELP::Donor::C004FC1A && port==5){slot=XELP::ADLSComboResources::phy(port);return true;}
+    slot=~0U;return false;
+}
+inline constexpr uint32_t compatProbeCombo(XELP::Donor donor,uint32_t selected) {
+    return selected & XELP::ADLSComboBackend::mask(donor);
+}
+// setColorMode selects YCbCr output (PIPE_MISC bit 11 + output CSC) for any
+// mode != 1. Keep ADL-S/RPL-S in RGB (mode 1) unless explicitly opted out.
+inline constexpr uint32_t colorMode(bool adlsSelected,bool allowYCbCr,uint32_t requested,bool &forced) {
+    forced=adlsSelected && !allowYCbCr && requested!=1;
+    return forced ? 1U : requested;
+}
 struct Port {
     uint32_t ddi {},phy {},buffer {},clock {},clockShift {},clockOff {},hpd {};
     static bool resolve(uint32_t ddi,Port &out) {
@@ -101,7 +118,11 @@ struct Wiring {
     }
     uint32_t hotplugMode(bool ready,const uint32_t *c,const void *platform,
                          uintptr_t caller,uintptr_t hpdCaller,uint32_t requested) const {
-        return ready && boundDP(platform,c) && hpdCaller && caller==hpdCaller && requested==4 ? 1 : requested;
+        // Native legacy-HPD requests TC mode4 for every TC-labelled DDI. These
+        // routes are fixed combo PHYs: mode4 makes native treat HDMI as a DP
+        // alt-mode sink (AUX/DP-HDCP), so fixed HDMI keeps Combo mode1 too.
+        const bool fixed=boundDP(platform,c) || (matches(c,false) && bound(platform,c));
+        return ready && fixed && hpdCaller && caller==hpdCaller && requested==4 ? 1 : requested;
     }
     bool apply(void *platform,size_t bytes) const {
         if(!valid || !selected() || (panel&~1U) || (panel&(hdmi|dp)) || (selected()&~ComboBackendMask) || !platform || bytes<0x1C0)return false;
@@ -143,6 +164,7 @@ struct Wiring {
             const bool isDP=(p.type&0x14)==0x14 && !(p.type&(0x1000|0x400|0x20|1)) &&
                 !(p.flags&0x17) && !(p.capabilities&3);
             if(!isHDMI && !isDP)continue;
+            if(isHDMI && !(ComboHDMIMask&(1U<<d)))continue;
             // The native AUX engine is tied to physical DDI. Cross-routed
             // AUX requires its own backend; DDC is independently programmable.
             const auto bus=isHDMI?gmbus(p.ddc):(d>=3?d+6:d+1);
@@ -194,6 +216,33 @@ inline bool comboRegisters(uint32_t ddi,uint32_t *registers,size_t count) {
         bank[i]=i?port.phyBase()+offsets[i]:0x64C00+4*port.phy;
     return true;
 }
+// Native startup/wake enumerates Combo PHY slots 0..2. Map slot 1 -> DDI 3 (PHY B),
+// and slot 2 -> DDI 4 (PHY C) plus DDI 5 (PHY D) so PHY D initializes and recovers on wake.
+inline constexpr unsigned comboEnableDDIs(uint32_t slot,uint32_t (&ddis)[2]) {
+    if(slot==1){ddis[0]=3;return 1;}
+    if(slot==2){ddis[0]=4;ddis[1]=5;return 2;}
+    return 0;
+}
+// Pure-WEX DDI 5 probe supplement when official Compat 0.8.1 stays at 0x19.
+inline uint32_t supplementProbeMode(bool adlsSelected,bool compatBound,XELP::Donor donor,
+                                    const Wiring &wiring,const void *platform,
+                                    const uint32_t *config,bool ownerMatched) {
+    if(!adlsSelected || !ownerMatched || !config || config[0]!=5)return 0;
+    if(!wiring.boundDP(platform,config))return 0;
+    const bool compatHasPorts=compatProbeCombo(donor,wiring.selected())!=0;
+    return (compatBound || !compatHasPorts) ? 1U : 0U;
+}
+// The exact donor's two AGDC timing requests. Configuration 0 with no override
+// is its native path, which copies the requested timing unchanged.
+struct AGDCTiming {
+    static constexpr uint32_t Validate=0xA,Select=0xC;
+    static constexpr bool refused(uint64_t answer,uint32_t selected,uint32_t available) {
+        return !(answer&0xFF) || selected>=available;
+    }
+    static constexpr bool nativeAvailable(uint32_t available,uint32_t flags,uint32_t override) {
+        return available && !(flags&2) && !override;
+    }
+};
 // Five-word ClockParams ABI at the exact donor's combo-HDMI call boundary.
 // Keep logical divisors separate from register encodings. Display WA
 // 22010492432 halves only the DCO fraction for a 38.4 MHz reference.

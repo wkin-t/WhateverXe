@@ -5,7 +5,7 @@ import re,subprocess,tempfile
 r=Path(__file__).resolve().parents[1];s=(r/'WhateverXe/kern_xe.cpp').read_text()
 state=re.search(r'struct ComboClockTransaction \{.*?\n\}',s,re.S).group()
 state+=' comboClockTransaction;\n'+re.search(r'static bool comboClockAccess\(.*?\n\}',s,re.S).group()
-functions='\n'.join(re.search(r'(?:bool|void) XE::'+n+r'\(.*?\n\}',s,re.S).group() for n in ['comboBeginClock','comboEndClock'])
+functions='\n'.join(re.search(r'(?:bool|void) XE::'+n+r'\(.*?\n\}',s,re.S).group() for n in ['comboBeginClock','comboEndClock','comboClockTranslateWrite'])
 code=r'''
 #include "kern_adls_clock.hpp"
 #include "kern_dsi_restart.hpp"
@@ -43,12 +43,15 @@ struct XE {
   void (*getPG)(void*,uint32_t)=::getPG,(*putPG)(void*,uint32_t)=::putPG;
  } tglTCNativeFunctions;
  uintptr_t orgTGLRegisterRead=reinterpret_cast<uintptr_t>(readNative);
+ uintptr_t framebufferClockImage=0x100000;
  static uint32_t wrapTGLRegisterRead(void*,unsigned long);
  static uint8_t *adlsPowerTarget(void *p){return p==power?power:nullptr;}
  static bool comboClockPower(void *p,bool on){if(on)getPG(p,1);else putPG(p,1);return true;}
  static uint32_t comboClockRead(void *a,unsigned long r){return readNative(a,r);}
+ static void comboClockWrite(void *,unsigned long r,uint32_t v){mmio[r]=v;}
  static bool comboBeginClock(void*,void*,bool,bool&,void *other=nullptr);
  static void comboEndClock();
+ static void comboClockTranslateWrite(void*,unsigned long&,uint32_t&,uintptr_t);
 } xe,*callbackXE=&xe;
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 STATE
@@ -75,6 +78,28 @@ int main(){
  // A gated port without an owned attempt must not stop its stale selector0.
  assert(XE::comboBeginClock(ctl,port,false,keep) && keep);XE::comboEndClock();
  assert(mmio[0x46010]==0xcc000000);
+ // ADL-S PHY D (DDI 5): enable allocates from slots 0..2; disable redirects 0x164280 -> 0x1642BC |= 0x10
+ // without touching PHY C in 0x164280, and translates slot-2 PLL disable to the allocated PLL.
+ config[0]=5;mmio[0x164280]=0x01000800;mmio[0x1642bc]=0x30;
+ assert(XE::comboBeginClock(ctl,port,true,keep) && !keep);
+ assert(comboClockTransaction.translation.phy==3 && comboClockTransaction.translation.pll==1);
+ assert(comboClockTransaction.allocation.binding[3]==2);
+ comboClockTransaction.phyDConfig=config;config[0]=4;
+ {unsigned long r=0x164280;uint32_t v=0x00000800;
+  XE::comboClockTranslateWrite(access,r,v,xe.framebufferClockImage+0x6D77E);
+  assert(r==0x164280 && v==0x01000800 && config[0]==5);}
+ mmio[0x46014]=0xcc000000;mmio[0x1642bc]=0x21;XE::comboEndClock();
+ assert(!comboClockTransaction.phyDConfig && !refs && !lock.depth);
+ assert(XE::comboBeginClock(ctl,port,false,keep) && !keep);
+ {unsigned long r=0x164280;uint32_t v=0x01000800;
+  XE::comboClockTranslateWrite(access,r,v,xe.framebufferClockImage+0x6DCA8);
+  assert(r==0x1642bc && v==0x31 && mmio[0x164280]==0x01000800);
+  mmio[r]=v;
+  r=0x46018;v=0;XE::comboClockTranslateWrite(access,r,v,xe.framebufferClockImage+0x6DCE0);
+  assert(r==0x46014);mmio[r]=v;}
+ XE::comboEndClock();
+ assert(mmio[0x1642bc]==0x31 && mmio[0x164280]==0x01000800 && !comboClockTransaction.allocation.binding[3]);
+ config[0]=0;
  // PW1 not acknowledged: no clock-bank reads or unbalanced refs.
  mmio[0x45404]=0;auto n=reads;
  assert(!XE::comboBeginClock(ctl,port,true,keep));assert(reads==n+1);

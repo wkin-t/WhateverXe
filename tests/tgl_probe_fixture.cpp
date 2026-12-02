@@ -178,6 +178,36 @@ int main(int argc,char **) {
   assert(XE::wrapTGLProbePort(port)==(status==2?3u:0u));
   assert(!object.tglLegacyTCEligible(ddi));
  }
+ // ADL-S DDI 5 DP supplement when official Compat 0.8.1 stays on 0x19:
+ // returns mode 1 only when bound as fixed DP with matching controller/access.
+ {
+  object.adlsDisplaySelected=true;object.tglDPAltCandidates=0;
+  object.adlsWiring={};object.adlsWiring.valid=true;
+  object.adlsWiring.hdmi=1U<<3;object.adlsWiring.dp=1U<<5;
+  object.adlsWiring.pin[3]=9;object.adlsWiring.pin[5]=11;
+  auto cp5=reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(object.tglPlatformCopy)+0x20+24*5);
+  const uint32_t dp5[]={5,11,1,0,0x400,0x201};memcpy(cp5,dp5,sizeof(dp5));
+  *reinterpret_cast<uint32_t **>(port+0x548)=cp5;
+  *reinterpret_cast<void **>(port+0x578)=access;
+  assert(XE::wrapTGLProbePort(port)==1u);
+  // Mismatched access rejects supplement.
+  *reinterpret_cast<void **>(port+0x578)=nullptr;
+  assert(XE::wrapTGLProbePort(port)==0u);
+  *reinterpret_cast<void **>(port+0x578)=access;
+  // Unbound copy rejects supplement.
+  uint32_t unbound5[6];memcpy(unbound5,dp5,sizeof(dp5));
+  *reinterpret_cast<uint32_t **>(port+0x548)=unbound5;
+  assert(XE::wrapTGLProbePort(port)==0u);
+  *reinterpret_cast<uint32_t **>(port+0x548)=cp5;
+  // Provider bind failure rejects supplement when 0x19 ports exist, but allows DDI-5-only wiring.
+  const auto savedProbe=object.xelpProviderProbe;
+  object.xelpProviderProbe=0;
+  assert(XE::wrapTGLProbePort(port)==0u);
+  object.adlsWiring.hdmi=0;
+  assert(XE::wrapTGLProbePort(port)==1u);
+  object.xelpProviderProbe=savedProbe;
+  object.adlsDisplaySelected=false;
+ }
  munmap(mmio,size);
  printf("PASS: real probe with protected inactive FIA, 32 TC2 states, boundary/invalid guards; 14 real memory-only observer records; %u FIA classification geometries; qualification unchanged\n",geometries);
  assert(cases==32);
