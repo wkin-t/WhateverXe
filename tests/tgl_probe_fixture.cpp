@@ -31,16 +31,19 @@ void tglAUXRecord(void *,uint32_t,bool,uint32_t,uint32_t,uint32_t) {}
 uint32_t providerProbe(void *);
 uint32_t nativeHPD(void *) {return 1;}
 struct XE {
- bool adlsDisplaySelected=false;AlderLakeS::Wiring adlsWiring;
+ bool adlsDisplaySelected=false,tglHDMIWiringApplied=true,bindProbeShouldSucceed=true;
+ XELP::Profile xeProfile=XELP::identify(0x46808086,0x0C);
+ AlderLakeS::Wiring adlsWiring;
  uint32_t tglModularProbed=0;
  uint64_t tglPlatformCopy[0x1c0/8] {};
  bool tglActive=true;
  struct {uint32_t hdmi=0;} tglHDMIWiring;
  void *tglObservationController=nullptr;
  uintptr_t xelpProviderProbe=reinterpret_cast<uintptr_t>(providerProbe);
+ uintptr_t xelpProviderConfigureProbe=1;
  uintptr_t orgTGLHPDState=reinterpret_cast<uintptr_t>(nativeHPD);
  static uint32_t wrapTGLHPDState(void *);
- bool xelpBindProbe(void*) {return xelpProviderProbe!=0;}
+ bool xelpBindProbe(void*) {return xelpProviderProbe!=0 && xelpProviderConfigureProbe!=0 && bindProbeShouldSucceed;}
  // TC_WIRING_FIELDS
  static void tglRecordStartOrder(unsigned,void*,unsigned=9,uint64_t=0,uint64_t=0,uint64_t=0) {} static uint32_t wrapTGLProbePort(void *); };
 XE object, *callbackXE=&object;
@@ -199,13 +202,24 @@ int main(int argc,char **) {
   *reinterpret_cast<uint32_t **>(port+0x548)=unbound5;
   assert(XE::wrapTGLProbePort(port)==0u);
   *reinterpret_cast<uint32_t **>(port+0x548)=cp5;
-  // Provider bind failure rejects supplement when 0x19 ports exist, but allows DDI-5-only wiring.
+  // Wiring not applied or Compat provider absent must reject supplement even on DDI-5-only wiring.
+  object.tglHDMIWiringApplied=false;
+  assert(XE::wrapTGLProbePort(port)==0u);
+  object.tglHDMIWiringApplied=true;
   const auto savedProbe=object.xelpProviderProbe;
   object.xelpProviderProbe=0;
   assert(XE::wrapTGLProbePort(port)==0u);
   object.adlsWiring.hdmi=0;
-  assert(XE::wrapTGLProbePort(port)==1u);
+  assert(XE::wrapTGLProbePort(port)==0u);
   object.xelpProviderProbe=savedProbe;
+  // When Compat provider IS loaded, bind failure rejects mixed 0x19+DDI5 wiring,
+  // but admits DDI-5-only wiring (since Compat 0.8.1 rejects combo==0).
+  object.bindProbeShouldSucceed=false;
+  object.adlsWiring.hdmi=1U<<3;
+  assert(XE::wrapTGLProbePort(port)==0u);
+  object.adlsWiring.hdmi=0;
+  assert(XE::wrapTGLProbePort(port)==1u);
+  object.bindProbeShouldSucceed=true;
   object.adlsDisplaySelected=false;
  }
  munmap(mmio,size);

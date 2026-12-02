@@ -80,22 +80,27 @@ int main() {
         assert(w.bound(platform, c3) && !w.boundDP(platform, c3));
         assert(w.bound(platform, c5) && w.boundDP(platform, c5));
 
-        // Probe supplement: DDI 5 returns mode 1 only when bound, owner matched, and Compat bound (when 0x19 present).
-        assert(AlderLakeS::supplementProbeMode(true, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 1);
-        assert(AlderLakeS::supplementProbeMode(true, false, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
-        assert(AlderLakeS::supplementProbeMode(true, true, XELP::Donor::C004FC1A, w, platform, c5, false) == 0);
-        assert(AlderLakeS::supplementProbeMode(false, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
-        assert(AlderLakeS::supplementProbeMode(true, true, XELP::Donor::C004FC1A, w, platform, c3, true) == 0);
+        // Probe supplement: DDI 5 returns mode 1 only when bound, wiring applied, Compat present, owner matched, and Compat bound (when 0x19 present).
+        assert(AlderLakeS::supplementProbeMode(true, true, true, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 1);
+        assert(AlderLakeS::supplementProbeMode(true, false, true, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, false, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, true, false, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, true, true, XELP::Donor::C004FC1A, w, platform, c5, false) == 0);
+        assert(AlderLakeS::supplementProbeMode(false, true, true, true, XELP::Donor::C004FC1A, w, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, true, true, XELP::Donor::C004FC1A, w, platform, c3, true) == 0);
 
-        // DDI 5-only board (no 0x19 ports): Compat cannot bind combo==0, supplement still admits bound DDI 5 DP.
+        // DDI 5-only board (no 0x19 ports): Compat cannot bind combo==0, supplement admits bound DDI 5 DP
+        // ONLY when wiring is applied and Compat provider is loaded.
         XELP::VBT::Ports dpOnly;
         dpOnly.status = XELP::VBT::Status::Valid;
         dpOnly.present = 1U << 5;
         dpOnly.port[5] = {0x60D6, 9, 4, 0x30, 0xC0, 0};
         const auto w5 = AlderLakeS::Wiring::fromFirmware(dpOnly);
         assert(w5.valid && w5.selected() == 0x20 && AlderLakeS::compatProbeCombo(XELP::Donor::C004FC1A, w5.selected()) == 0);
-        assert(AlderLakeS::supplementProbeMode(true, false, XELP::Donor::C004FC1A, w5, platform, c5, true) == 1);
-        assert(AlderLakeS::supplementProbeMode(true, false, XELP::Donor::C004FC1A, w5, platform, c5, false) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, true, false, XELP::Donor::C004FC1A, w5, platform, c5, true) == 1);
+        assert(AlderLakeS::supplementProbeMode(true, false, true, false, XELP::Donor::C004FC1A, w5, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, false, false, XELP::Donor::C004FC1A, w5, platform, c5, true) == 0);
+        assert(AlderLakeS::supplementProbeMode(true, true, true, false, XELP::Donor::C004FC1A, w5, platform, c5, false) == 0);
 
         // Combo PHY D register table population (DDI 5 -> PHY D base 0x161000, MISC 0x64C0C).
         uint32_t regs[0x128 / 4] {};

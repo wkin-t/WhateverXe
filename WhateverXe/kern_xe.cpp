@@ -17726,8 +17726,11 @@ uint32_t XE::wrapTGLProbePort(void *port) {
         auto ctl=static_cast<uint8_t *>(callbackXE->tglObservationController);
         auto access=*reinterpret_cast<uint8_t **>(bytes+0x578);
         const bool ownerMatched=ctl && access && access==*reinterpret_cast<void **>(ctl+0xC40);
-        mode=AlderLakeS::supplementProbeMode(callbackXE->adlsDisplaySelected,bound,
-            XELP::Donor::C004FC1A,callbackXE->adlsWiring,callbackXE->tglPlatformCopy,config,ownerMatched);
+        const bool providerPresent=callbackXE->xelpProviderProbe && callbackXE->xelpProviderConfigureProbe &&
+            callbackXE->xeProfile.displayAdmitted();
+        mode=AlderLakeS::supplementProbeMode(callbackXE->adlsDisplaySelected,
+            callbackXE->tglHDMIWiringApplied,providerPresent,bound,
+            callbackXE->xeProfile.donor,callbackXE->adlsWiring,callbackXE->tglPlatformCopy,config,ownerMatched);
     }
     tglAUXRecord(port,7,true,mode,0,0);
     // Register a fixed-DP backend only after the provider's powered mode4
@@ -19092,9 +19095,12 @@ uint64_t XE::adlsAGDCFilter(void *context, void *argument, uint32_t flags, uint3
 	const auto answer = policy(context, argument, flags, event);
 	if (!fb) return answer;
 	auto &selected = *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(argument) + 0xAC);
-	const auto available = *reinterpret_cast<uint32_t *>(fb + 0x209);
+	uint32_t available {}, fbFlags {}, fbOverride {};
+	memcpy(&available, fb + 0x209, sizeof(available));
+	memcpy(&fbFlags, fb + 0x21D, sizeof(fbFlags));
+	memcpy(&fbOverride, fb + 0x28D, sizeof(fbOverride));
 	if (Timing::refused(answer, selected, available) &&
-		Timing::nativeAvailable(available, *reinterpret_cast<uint32_t *>(fb + 0x21D), *reinterpret_cast<uint32_t *>(fb + 0x28D))) {
+		Timing::nativeAvailable(available, fbFlags, fbOverride)) {
 		selected = 0;
 		return 1;
 	}
@@ -20404,6 +20410,10 @@ bool XE::comboBeginClock(void *controller,void *port,bool enable,bool &keepPLL,v
     if(enable)t.allocation.binding[route.phy]=choice.pll+1;
     t.translation={route.phy,choice.pll,enable};t.before=snapshot;
     t.access=access;t.power=power;t.keepPLL=keepPLL=choice.keepPLL;
+    // Gate PHY D in DPCLKA_CFGCR1 strictly before donor disableClocks tears down DDI/PLL.
+    if(!enable && route.phy==3)
+        XELPComboClock::PhyDClock::disable([&](uint32_t r){return comboClockRead(access,r);},
+            [&](uint32_t r,uint32_t v){comboClockWrite(access,r,v);});
     __atomic_store_n(&t.thread,reinterpret_cast<uintptr_t>(current_thread()),__ATOMIC_RELEASE);
     return true;
 }
@@ -20437,7 +20447,7 @@ void XE::comboClockTranslateWrite(void *access,unsigned long &reg,uint32_t &valu
         // This write selects PHY C for the DDI 4 path; leave its mux unchanged.
         // The donor next powers its port, which must be the real DDI 5.
         value=comboClockRead(access,0x164280);
-        if(comboClockTransaction.phyDConfig)*comboClockTransaction.phyDConfig=5;
+        if(comboClockTransaction.phyDConfig){*comboClockTransaction.phyDConfig=5;comboClockTransaction.phyDConfig=nullptr;}
     } else if(reg==0x164280 && tr.enabling && pc==0x6D77E) {
         value=tr.mux(value,pc);
         tr.prepareMux([&](uint32_t r){return comboClockRead(access,r);},
@@ -20666,9 +20676,11 @@ void XE::wrapADLSEnableClocks(void *controller,void *port,void *otherPort,uint32
     FunctionCast(wrapADLSEnableClocks,callbackXE->orgComboEnableClocks)(controller,port,otherPort,params);
     if(phyD) {
         clockConfig[0]=5;comboClockTransaction.phyDConfig=nullptr;
-        auto &t=comboClockTransaction;
-        XELPComboClock::PhyDClock::enable([&](uint32_t r){return comboClockRead(t.access,r);},
-            [&](uint32_t r,uint32_t v){comboClockWrite(t.access,r,v);},t.translation.pll);
+        auto &t=comboClockTransaction;XELPComboClock::PLL pll;
+        if(XELPComboClock::PLL::resolve(t.translation.pll,pll) &&
+           (comboClockRead(t.access,pll.enable)&0xCC000000U)==0xCC000000U)
+            XELPComboClock::PhyDClock::enable([&](uint32_t r){return comboClockRead(t.access,r);},
+                [&](uint32_t r,uint32_t v){comboClockWrite(t.access,r,v);},t.translation.pll);
     }
     comboEndClock();
     tglTransitionRecord(71,true,port,encoded.cfg0,encoded.cfg1,0);

@@ -224,10 +224,11 @@ inline constexpr unsigned comboEnableDDIs(uint32_t slot,uint32_t (&ddis)[2]) {
     return 0;
 }
 // Pure-WEX DDI 5 probe supplement when official Compat 0.8.1 stays at 0x19.
-inline uint32_t supplementProbeMode(bool adlsSelected,bool compatBound,XELP::Donor donor,
+inline uint32_t supplementProbeMode(bool adlsSelected,bool wiringApplied,bool providerPresent,
+                                    bool compatBound,XELP::Donor donor,
                                     const Wiring &wiring,const void *platform,
                                     const uint32_t *config,bool ownerMatched) {
-    if(!adlsSelected || !ownerMatched || !config || config[0]!=5)return 0;
+    if(!adlsSelected || !wiringApplied || !providerPresent || !ownerMatched || !config || config[0]!=5)return 0;
     if(!wiring.boundDP(platform,config))return 0;
     const bool compatHasPorts=compatProbeCombo(donor,wiring.selected())!=0;
     return (compatBound || !compatHasPorts) ? 1U : 0U;
